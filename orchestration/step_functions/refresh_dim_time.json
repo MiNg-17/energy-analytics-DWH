@@ -1,0 +1,23 @@
+{
+  "Comment": "Add missing UTC hours and Zurich calendar attributes to energy_gold.dim_time.",
+  "QueryLanguage": "JSONPath",
+  "StartAt": "Refresh time dimension",
+  "States": {
+    "Refresh time dimension": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "WorkGroup": "primary",
+        "QueryExecutionContext": {
+          "Catalog": "AwsDataCatalog",
+          "Database": "energy_gold"
+        },
+        "ResultConfiguration": {
+          "OutputLocation": "s3://power-market-data-lake/athena-results/"
+        },
+        "QueryString": "INSERT INTO energy_gold.dim_time\nWITH bounds AS (\n    SELECT DATE '2024-01-01' AS start_date,\n           CAST(at_timezone(current_timestamp, 'Europe/Zurich') AS date) AS end_date\n),\nutc_hours AS (\n    SELECT date_add('hour', hour_offset, CAST(utc_day AS timestamp)) AS timestamp_utc,\n           start_date, end_date\n    FROM bounds\n    CROSS JOIN UNNEST(sequence(date_add('day', -1, start_date), end_date, INTERVAL '1' DAY)) AS d(utc_day)\n    CROSS JOIN UNNEST(sequence(0, 23)) AS h(hour_offset)\n),\nlocal_hours AS (\n    SELECT timestamp_utc,\n           at_timezone(with_timezone(timestamp_utc, 'UTC'), 'Europe/Zurich') AS zurich_time,\n           start_date, end_date\n    FROM utc_hours\n)\nSELECT\n    date_diff('hour', TIMESTAMP '1970-01-01 00:00:00', h.timestamp_utc) AS time_key,\n    h.timestamp_utc,\n    CAST(h.zurich_time AS date) AS local_date,\n    hour(h.zurich_time) AS local_hour,\n    day_of_week(h.zurich_time) AS weekday_number,\n    month(h.zurich_time) AS local_month,\n    CASE\n        WHEN month(h.zurich_time) IN (12, 1, 2) THEN 'Winter'\n        WHEN month(h.zurich_time) IN (3, 4, 5) THEN 'Spring'\n        WHEN month(h.zurich_time) IN (6, 7, 8) THEN 'Summer'\n        ELSE 'Autumn'\n    END AS season\nFROM local_hours AS h\nLEFT JOIN energy_gold.dim_time AS existing\n    ON existing.timestamp_utc = h.timestamp_utc\nWHERE CAST(h.zurich_time AS date) BETWEEN h.start_date AND h.end_date\n  AND existing.timestamp_utc IS NULL"
+      },
+      "End": true
+    }
+  }
+}

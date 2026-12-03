@@ -1,0 +1,138 @@
+{
+  "QueryLanguage": "JSONPath",
+  "StartAt": "Check input",
+  "States": {
+    "Check input": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.months",
+          "IsPresent": true,
+          "Next": "Process months"
+        }
+      ],
+      "Default": "Calculate previous month"
+    },
+    "Calculate previous month": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:479474520375:function:power-market-ingest-energy-charts",
+        "Payload": {
+          "action": "previous_month",
+          "scheduled_time.$": "$.scheduled_time"
+        }
+      },
+      "OutputPath": "$.Payload",
+      "Next": "Process months"
+    },
+    "Process months": {
+      "Type": "Map",
+      "ItemsPath": "$.months",
+      "MaxConcurrency": 1,
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "Load prices",
+        "States": {
+          "Load prices": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "arn:aws:lambda:us-east-1:479474520375:function:power-market-ingest-energy-charts",
+              "Payload": {
+                "dataset": "price",
+                "start.$": "$.start_date",
+                "end.$": "$.end_date"
+              }
+            },
+            "ResultPath": null,
+            "Next": "Load solar generation"
+          },
+          "Load solar generation": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "arn:aws:lambda:us-east-1:479474520375:function:power-market-ingest-energy-charts",
+              "Payload": {
+                "dataset": "public_power",
+                "start.$": "$.start_date",
+                "end.$": "$.end_date"
+              }
+            },
+            "ResultPath": null,
+            "Next": "Transform Bronze to Silver"
+          },
+          "Transform Bronze to Silver": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::glue:startJobRun.sync",
+            "Parameters": {
+              "JobName": "power-market-energy-charts-to-silver",
+              "Arguments": {
+                "--start_date.$": "$.start_date",
+                "--end_date.$": "$.end_date"
+              }
+            },
+            "ResultPath": null,
+            "End": true
+          }
+        }
+      },
+      "ResultPath": null,
+      "Next": "Register price partitions"
+    },
+    "Register price partitions": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "QueryString": "MSCK REPAIR TABLE energy_lake.silver_energy_charts_prices",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://power-market-data-lake/athena-results/"
+        }
+      },
+      "ResultPath": null,
+      "Next": "Register solar partitions"
+    },
+    "Register solar partitions": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "QueryString": "MSCK REPAIR TABLE energy_lake.silver_energy_charts_generation",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://power-market-data-lake/athena-results/"
+        }
+      },
+      "ResultPath": null,
+      "Next": "Load price facts"
+    },
+    "Load price facts": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://power-market-data-lake/athena-results/"
+        },
+        "QueryString": "INSERT INTO energy_gold.fact_price_hourly\nSELECT d.time_key, p.country AS bidding_zone, p.price_eur_mwh\nFROM energy_lake.silver_energy_charts_prices AS p\nJOIN energy_gold.dim_time AS d ON d.timestamp_utc = p.timestamp_utc\nLEFT JOIN energy_gold.fact_price_hourly AS existing\n    ON existing.time_key = d.time_key\n    AND existing.bidding_zone = p.country\nWHERE p.country = 'CH'\n  AND p.delivery_date >= '2024-01-01'\n  AND p.interval_minutes = 60\n  AND p.price_eur_mwh IS NOT NULL\n  AND existing.time_key IS NULL"
+      },
+      "ResultPath": null,
+      "Next": "Load solar facts"
+    },
+    "Load solar facts": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://power-market-data-lake/athena-results/"
+        },
+        "QueryString": "INSERT INTO energy_gold.fact_solar_hourly\nSELECT d.time_key, g.country, g.solar_mw\nFROM energy_lake.silver_energy_charts_generation AS g\nJOIN energy_gold.dim_time AS d ON d.timestamp_utc = g.timestamp_utc\nLEFT JOIN energy_gold.fact_solar_hourly AS existing\n    ON existing.time_key = d.time_key\n    AND existing.country = g.country\nWHERE g.country = 'CH'\n  AND g.delivery_date >= '2024-01-01'\n  AND g.interval_minutes = 60\n  AND g.solar_mw IS NOT NULL\n  AND existing.time_key IS NULL"
+      },
+      "ResultPath": null,
+      "End": true
+    }
+  }
+}
