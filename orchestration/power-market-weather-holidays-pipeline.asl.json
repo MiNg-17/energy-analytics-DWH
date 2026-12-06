@@ -1,0 +1,45 @@
+{
+  "Comment": "HSLU Power Market - Open-Meteo and Nager.Date ingestion followed by AWS Glue Silver ETL",
+  "QueryLanguage": "JSONPath",
+  "TimeoutSeconds": 1800,
+  "StartAt": "OpenMeteoJanuary2024",
+  "States": {
+    "OpenMeteoJanuary2024": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:479474520375:function:power-market-ingest-open-meteo",
+        "Payload": {"start": "2024-01-01", "end": "2024-01-31"}
+      },
+      "ResultPath": "$.weather_january",
+      "Next": "OpenMeteoRemainingMonths"
+    },
+    "OpenMeteoRemainingMonths": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:479474520375:function:power-market-ingest-open-meteo",
+        "Payload": {"start": "2024-02-01", "end": "2025-12-31"}
+      },
+      "ResultPath": "$.weather_remaining",
+      "Next": "NagerDateHolidays"
+    },
+    "NagerDateHolidays": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:479474520375:function:power-market-ingest-nager-date",
+        "Payload": {}
+      },
+      "ResultPath": "$.holidays",
+      "Next": "BuildSilverLayer"
+    },
+    "BuildSilverLayer": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {"JobName": "power-market-weather-holidays-to-silver"},
+      "ResultPath": "$.glue_result",
+      "End": true
+    }
+  }
+}
