@@ -46,7 +46,7 @@ Data Warehouse and Data Lake
 - **Step Functions:** Workflow orchestration.
 - **EventBridge Scheduler:** Recurring execution.
 - **IAM:** Service permissions.
-- **Tableau:** Intended analysis and visualisation interface.
+- **Tableau:** Analysis and visualisation.
 
 AWS configuration is documented in
 [infrastructure/aws_configuration.md](infrastructure/aws_configuration.md).
@@ -55,10 +55,12 @@ AWS configuration is documented in
 
 | Directory | Contents |
 |---|---|
+| analysis/ | Athena queries for the research questions |
+| documentation/ | Source documentation and validation results |
 | ingestion/ | Lambda ingestion scripts |
 | transformation/glue/ | Glue transformation scripts |
 | warehouse/ | Database definitions, table definitions and loading SQL |
-| orchestration/step_functions/ | Workflow definitions |
+| orchestration/ | Step Functions workflow definitions |
 | validation/ | Data-quality SQL queries |
 | infrastructure/ | AWS configuration documentation |
 
@@ -93,8 +95,10 @@ The transformation script runs in AWS Glue, which provides awsglue
 and pyspark. Installing requirements.txt alone does not create a
 local Glue environment.
 
-TODO: Add dependencies from the remaining source scripts and record
-the tested versions.
+The Open-Meteo and Nager.Date Lambda functions only need boto3 and the
+Python standard library.
+
+TODO: Add dependencies of the ECB and ewz scripts.
 
 ## Initial Setup
 
@@ -157,6 +161,45 @@ Scheduler input:
 }
 ```
 
+## Running Weather and Holidays
+
+State machine:
+
+power-market-weather-holidays-pipeline
+
+Definition: orchestration/power-market-weather-holidays-pipeline.asl.json
+
+Manual execution input:
+
+```json
+{}
+```
+
+The workflow runs four steps in sequence:
+
+1. Retrieve Zurich weather for January 2024 from Open-Meteo.
+2. Retrieve the weather for February 2024 to December 2025.
+3. Retrieve the Swiss public holidays for 2024 and 2025 from Nager.Date.
+4. Run the Glue job power-market-weather-holidays-to-silver.
+
+The periods are fixed in the workflow and in the holiday function.
+The workflow has no schedule and does not load the Gold layer.
+
+Before the first Gold load, dim_time and fact_price_hourly must contain
+the analysis period. Then execute these files once in Athena, in this order:
+
+1. warehouse/silver_tables/register_silver_open_meteo_weather.sql
+2. warehouse/silver_tables/register_silver_nager_date_holidays.sql
+3. warehouse/facts/create_fact_weather_hourly.sql
+4. warehouse/dimensions/create_dim_holiday.sql
+5. warehouse/marts/create_mart_weather_holiday_prices.sql
+
+Files 3 to 5 use CREATE TABLE AS. They fail if the table already exists.
+To rebuild a table, drop it and delete its S3 files first.
+
+Sources, transformation rules and results are described in
+[documentation/dana_sources_and_results.md](documentation/dana_sources_and_results.md).
+
 ## Shared Time Dimension
 
 State machine:
@@ -185,6 +228,8 @@ Run the queries in validation/ through Athena.
 |---|---|
 | check_energy_charts_completeness.sql | 24 months with zero missing price and solar hours |
 | check_gold_duplicate_keys.sql | Zero duplicate-key rows |
+| check_weather_holidays_mart.sql | 17,544 unique hours, 18 holidays and no missing values |
+| monitor_monthly_drift.sql | No missing hours in 2024 and 2025; drift flags need a review |
 
 The analysis period contains 17,544 expected hours per dataset.
 Monthly counts account for Zurich daylight-saving transitions.
@@ -194,14 +239,38 @@ must be assessed separately.
 
 ## Tableau and Business Scenarios
 
-Tableau is intended to provide price-pattern analysis, weather and
-solar comparisons, and workshop cost scenarios.
+The dashboards are published on Tableau Public. They use data extracts,
+so viewers need no AWS access.
+
+| Dashboard | Data |
+|---|---|
+| [Swiss Electricity Market Overview](https://public.tableau.com/views/SwissElectricityMarketOverview/SwissElectricityMarketOverview) | Gold facts and dim_time |
+| [Weather and Holidays](https://public.tableau.com/app/profile/dana.srdic/viz/TableauPackagedWorkbook_17970330579800/Dashboard1) | mart_weather_holiday_prices |
+| [Production Planner](https://public.tableau.com/app/profile/henrik.szent.ivany/viz/Schreinerei-Tarifwahl/Dashboard1) | Export of hourly planning data |
+
+### Connecting Tableau to Athena
+
+1. Install the Amazon Athena JDBC driver for Tableau Desktop.
+2. Select Connect > To a Server > Amazon Athena.
+3. Enter the connection details:
+
+| Field | Value |
+|---|---|
+| Server | athena.us-east-1.amazonaws.com |
+| Port | 443 |
+| S3 staging directory | s3://power-market-data-lake/athena-results/ |
+| Credentials | Temporary AWS credentials, including the session token |
+
+4. Select the catalog AwsDataCatalog and the database energy_gold.
+5. Create an extract before publishing to Tableau Public.
+
+Temporary credentials expire and must be renewed. Refresh the extracts
+manually after new data has been loaded.
 
 Business assumptions must specify consumption, batch duration,
 opening hours, site power limits and tariffs.
 
-TODO: Add the workbook, Athena connection instructions and the final
-scenario-calculation details.
+TODO: Add the workbooks and the final scenario-calculation details.
 
 ## Reprocessing and Limitations
 
@@ -209,12 +278,16 @@ scenario-calculation details.
 - Glue replaces the requested daily Silver partitions.
 - Gold loads add missing keys but retain existing values.
 - Historical source corrections require a separate update procedure.
-- Current Energy-Charts Gold loads select 60-minute observations.
+- Gold prices are hourly. Four 15-minute prices are averaged, and
+  incomplete hours are not loaded.
+- The solar load selects 60-minute observations.
+- Facts are only loaded for hours that exist in dim_time, so its daily
+  workflow must run before the monthly load.
 - External Parquet tables do not enforce primary or foreign keys.
 - Workshop consumption and tariffs are modelling assumptions.
 - Cost comparisons cover energy charges rather than complete bills.
 
-TODO: Complete documentation for the other source pipelines.
+TODO: Document the ECB and ewz pipeline.
 
 ## Credentials
 

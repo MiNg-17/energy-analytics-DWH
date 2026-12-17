@@ -119,8 +119,9 @@ The workflow processes the previous complete calendar month.
 
 ## Gold Loading
 
-Fact loads select Swiss, 60-minute observations from 2024-01-01
-onwards with non-null measures.
+Fact loads select Swiss observations from 2024-01-01 onwards with
+non-null measures. Solar uses 60-minute observations. Prices are stored
+hourly, and four 15-minute prices are averaged.
 
 Only missing target keys are inserted. Existing values are not
 automatically updated after source corrections.
