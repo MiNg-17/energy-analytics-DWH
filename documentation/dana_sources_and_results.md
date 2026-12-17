@@ -110,8 +110,8 @@ The correlations are negative in both years, with a stronger negative solar radi
 
 ## Reproduction and code locations
 
-- `ingestion/lambda_open_meteo_zurich.py`
-- `ingestion/lambda_nager_date_zurich.py`
+- `ingestion/open_meteo/lambda_open_meteo_zurich.py`
+- `ingestion/holidays/lambda_nager_date_zurich.py`
 - `transformation/glue/etl_open_meteo_nager_date_to_silver.py`
 - `warehouse/silver_tables/register_silver_open_meteo_weather.sql`
 - `warehouse/silver_tables/register_silver_nager_date_holidays.sql`

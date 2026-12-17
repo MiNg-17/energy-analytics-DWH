@@ -60,7 +60,7 @@ AWS configuration is documented in
 | ingestion/ | Lambda ingestion scripts |
 | transformation/glue/ | Glue transformation scripts |
 | warehouse/ | Database definitions, table definitions and loading SQL |
-| orchestration/ | Step Functions workflow definitions |
+| orchestration/step_functions/ | Step Functions workflow definitions |
 | validation/ | Data-quality SQL queries |
 | infrastructure/ | AWS configuration documentation |
 
@@ -167,7 +167,7 @@ State machine:
 
 power-market-weather-holidays-pipeline
 
-Definition: orchestration/power-market-weather-holidays-pipeline.asl.json
+Definition: orchestration/step_functions/power-market-weather-holidays-pipeline.asl.json
 
 Manual execution input:
 
